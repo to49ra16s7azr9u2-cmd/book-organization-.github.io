@@ -1,5 +1,5 @@
 // わたしの蔵書館 — オフライン対応
-const CACHE = "library-v2";
+const CACHE = "library-v3";
 const FILES = ["./", "./index.html", "./manifest.json", "./icon-192.png", "./icon-512.png"];
 
 self.addEventListener("install", (e) => {

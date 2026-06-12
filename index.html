@@ -185,6 +185,31 @@
   .field output{font-size:.8rem;color:#6b5430;margin-left:8px}
   .field input[type=range]{padding:0}
   .swatches{display:flex;gap:8px;flex-wrap:wrap}
+  .links-box{display:flex;flex-direction:column;gap:6px}
+  .link-row{display:flex;gap:6px;align-items:center}
+  .link-row input{
+    flex:1;min-width:0;padding:7px 8px;font-size:.82rem;font-family:inherit;
+    border:1px solid #b9a577;border-radius:6px;background:#fffdf6;color:var(--ink);
+  }
+  .link-row input.sub{flex:0 0 34%}
+  .link-del{
+    background:transparent;border:1px solid #c08a86;color:#7a2e2a;
+    border-radius:6px;width:28px;height:28px;cursor:pointer;flex-shrink:0;
+  }
+  .link-add{
+    margin-top:6px;font-size:.78rem;font-family:inherit;cursor:pointer;
+    background:transparent;border:1px dashed #b9a577;color:#6b5430;
+    border-radius:6px;padding:6px 10px;
+  }
+  .link-count{font-size:.7rem;color:#9a8657;margin-left:8px;letter-spacing:.05em}
+  .dlinks{display:flex;flex-direction:column;gap:6px;margin:10px 0 4px}
+  .dlink{
+    display:block;background:#fffdf6;border:1px solid #b9a577;border-radius:6px;
+    padding:8px 10px;text-decoration:none;color:#2f4a6b;font-size:.84rem;
+  }
+  .dlink small{display:block;color:#9a8657;font-size:.66rem;word-break:break-all;margin-top:2px}
+  .dlink:hover{background:#f6ecd4}
+  .dlink.none{color:#9a8657;border-style:dashed;cursor:default}
   .swatch{
     width:34px;height:46px;border-radius:3px 3px 0 0;cursor:pointer;
     border:2px solid transparent;
@@ -219,7 +244,6 @@
     padding:3px 10px;border-radius:99px;color:#fffdf6;margin-bottom:10px;
   }
   .detail-meta{font-size:.8rem;color:#6b5430;margin:4px 0}
-  .detail-url{font-size:.78rem;word-break:break-all;color:#2f4a6b;margin:8px 0 2px}
   .toast{
     position:fixed;top:14px;left:50%;transform:translateX(-50%);
     background:rgba(20,15,8,.92);border:1px solid var(--brass);color:var(--paper);
@@ -271,7 +295,7 @@
 <!-- 本の追加モーダル -->
 <div class="overlay" id="addOverlay">
   <div class="card" role="dialog" aria-label="本を増やす">
-    <h2>新しい本をつくる</h2>
+    <h2 id="addModalTitle">新しい本をつくる</h2>
     <div class="field">
       <label for="fTitle">タイトル</label>
       <input id="fTitle" maxlength="40" placeholder="例:お気に入りの料理動画">
@@ -286,8 +310,9 @@
       </select>
     </div>
     <div class="field">
-      <label for="fUrl">URL(サイト・動画の場合)</label>
-      <input id="fUrl" type="url" placeholder="https://…">
+      <label>URLと小見出し<span class="link-count" id="linkCount"></span></label>
+      <div class="links-box" id="fLinks"></div>
+      <button class="link-add" id="linkAdd">＋ URLを追加</button>
     </div>
     <div class="field">
       <label>背表紙の色</label>
@@ -333,11 +358,11 @@
     <span class="detail-type" id="dType"></span>
     <h2 id="dTitle"></h2>
     <p class="detail-meta" id="dMeta"></p>
-    <p class="detail-url"><a id="dLink" href="#" target="_blank" rel="noopener"></a></p>
+    <div class="dlinks" id="dLinks"></div>
     <div class="card-actions">
       <button class="btn danger" id="dDelete">処分する</button>
       <button class="btn ghost" id="dClose">閉じる</button>
-      <button class="btn primary" id="dOpen">開く</button>
+      <button class="btn primary" id="dEdit">直す</button>
     </div>
   </div>
 </div>
@@ -383,10 +408,13 @@
   ];
 
   // ====== 状態 ======
+  const MAX_LINKS = 10;
   let walls = [];        // [{name}]
-  let books = [];        // {id,title,type,url,size,wall,color,deco,lean}
+  let books = [];        // {id,title,type,links:[{sub,url}],size,wall,color,deco,lean}
   let currentWall = 0;
   let detailTarget = null;
+  let editTarget = null;           // 「直す」中の本(nullなら新規)
+  let tmpLinks = [];               // 追加・編集モーダルで作業中のURL一覧
   let shelfModalMode = "rename";   // "rename" | "add"
   let memoryOnly = false;
   let selColor = COLORS[0].hex;
@@ -419,6 +447,11 @@
       if(!b.color) b.color = TYPE_INFO[b.type]?.color || "#a8842c";
       if(!b.deco)  b.deco = "label";
       if(b.wall >= walls.length) b.wall = 0;
+      // 旧形式(url一つ)→ 新形式(links一覧)への引き継ぎ
+      if(!Array.isArray(b.links)){
+        b.links = b.url ? [{sub:"", url:b.url}] : [];
+        delete b.url;
+      }
     });
   }
   async function save(){
@@ -539,7 +572,8 @@
     }
     books.push({
       id: Date.now() + "" + Math.floor(Math.random()*999),
-      title: data.title, type: data.type, url: data.url || "",
+      title: data.title, type: data.type,
+      links: data.links || (data.url ? [{sub:"", url:data.url}] : []),
       size: data.size, wall: data.wall ?? currentWall,
       color: data.color || TYPE_INFO[data.type]?.color || "#a8842c",
       deco: data.deco || "label",
@@ -548,6 +582,36 @@
     await save();
     renderGauge(); renderWall();
     return true;
+  }
+
+  // ====== URL一覧の編集欄(最大10個・小見出し付き) ======
+  function renderLinks(){
+    const box = $("fLinks");
+    box.innerHTML = "";
+    tmpLinks.forEach((ln, i)=>{
+      const row = document.createElement("div");
+      row.className = "link-row";
+      const sub = document.createElement("input");
+      sub.className = "sub"; sub.maxLength = 20;
+      sub.placeholder = "小見出し"; sub.value = ln.sub || "";
+      sub.addEventListener("input", e=>{ tmpLinks[i].sub = e.target.value; });
+      const url = document.createElement("input");
+      url.type = "url"; url.placeholder = "https://…"; url.value = ln.url || "";
+      url.addEventListener("input", e=>{ tmpLinks[i].url = e.target.value; });
+      const del = document.createElement("button");
+      del.className = "link-del"; del.textContent = "✕";
+      del.setAttribute("aria-label","このURLを消す");
+      del.addEventListener("click", e=>{ e.preventDefault(); tmpLinks.splice(i,1); renderLinks(); });
+      row.append(sub, url, del);
+      box.appendChild(row);
+    });
+    $("linkCount").textContent = `${tmpLinks.length} / ${MAX_LINKS}`;
+    $("linkAdd").style.display = tmpLinks.length >= MAX_LINKS ? "none" : "";
+  }
+  function cleanLinks(){
+    return tmpLinks
+      .map(l => ({sub:(l.sub||"").trim(), url:(l.url||"").trim()}))
+      .filter(l => l.url);
   }
 
   // ====== 見た目えらび(色・飾り・プレビュー) ======
@@ -601,9 +665,22 @@
     dt.textContent = TYPE_INFO[b.type]?.label || "メモ";
     dt.style.background = b.color;
     $("dMeta").textContent = `厚み:${b.size} GB / 置き場所:${walls[b.wall].name}`;
-    const link = $("dLink");
-    if(b.url){ link.href = b.url; link.textContent = b.url; $("dOpen").style.display=""; }
-    else { link.removeAttribute("href"); link.textContent = "(URLなし)"; $("dOpen").style.display="none"; }
+    const box = $("dLinks");
+    box.innerHTML = "";
+    if(b.links && b.links.length){
+      b.links.forEach(ln=>{
+        const a = document.createElement("a");
+        a.className = "dlink";
+        a.href = ln.url; a.target = "_blank"; a.rel = "noopener";
+        a.innerHTML = `${escapeHtml(ln.sub || "リンクを開く")}<small>${escapeHtml(ln.url)}</small>`;
+        box.appendChild(a);
+      });
+    }else{
+      const d = document.createElement("div");
+      d.className = "dlink none";
+      d.textContent = "(URLなし)";
+      box.appendChild(d);
+    }
     $("detailOverlay").classList.add("open");
   }
 
@@ -625,20 +702,50 @@
   $("turnRight").addEventListener("click", ()=>turn(1));
 
   $("addBtn").addEventListener("click", ()=>{
-    $("fTitle").value=""; $("fUrl").value="";
-    selColor = TYPE_INFO[$("fType").value].color; selDeco = "label";
-    syncPickers();
+    editTarget = null;
+    $("addModalTitle").textContent = "新しい本をつくる";
+    $("fTitle").value = "";
+    $("fType").value = "site";
+    $("fSize").value = 5; $("fSizeOut").textContent = "5 GB";
+    selColor = TYPE_INFO.site.color; selDeco = "label";
+    tmpLinks = [{sub:"", url:""}];
+    renderLinks(); syncPickers();
     $("addOverlay").classList.add("open"); $("fTitle").focus();
   });
   $("addCancel").addEventListener("click", ()=>$("addOverlay").classList.remove("open"));
   $("fType").addEventListener("change", e=>{ selColor = TYPE_INFO[e.target.value].color; syncPickers(); });
   $("fTitle").addEventListener("input", syncPickers);
   $("fSize").addEventListener("input", e=>$("fSizeOut").textContent = e.target.value + " GB");
+  $("linkAdd").addEventListener("click", e=>{
+    e.preventDefault();
+    if(tmpLinks.length >= MAX_LINKS){ toast("URLは10個までです"); return; }
+    tmpLinks.push({sub:"", url:""});
+    renderLinks();
+    const inputs = $("fLinks").querySelectorAll(".link-row:last-child input");
+    if(inputs[0]) inputs[0].focus();
+  });
   $("addSave").addEventListener("click", async ()=>{
     const title = $("fTitle").value.trim();
     if(!title){ toast("タイトルを入れてください"); return; }
+    const links = cleanLinks();
+    if(editTarget){
+      // 既存の本を直す
+      const newSize = +$("fSize").value;
+      if(usedGB() - editTarget.size + newSize > TOTAL_GB){
+        toast("書庫の容量が足りません"); return;
+      }
+      Object.assign(editTarget, {
+        title, type:$("fType").value, links,
+        size:newSize, color:selColor, deco:selDeco,
+      });
+      await save();
+      renderGauge(); renderWall();
+      $("addOverlay").classList.remove("open");
+      toast("直しました");
+      return;
+    }
     const ok = await addBook({
-      title, type:$("fType").value, url:$("fUrl").value.trim(),
+      title, type:$("fType").value, links,
       size:+$("fSize").value, color:selColor, deco:selDeco,
     });
     if(ok){ $("addOverlay").classList.remove("open"); toast("棚に並べました"); }
@@ -675,7 +782,21 @@
   });
 
   $("dClose").addEventListener("click", ()=>$("detailOverlay").classList.remove("open"));
-  $("dOpen").addEventListener("click", ()=>{ if(detailTarget?.url) window.open(detailTarget.url, "_blank"); });
+  $("dEdit").addEventListener("click", ()=>{
+    if(!detailTarget) return;
+    editTarget = detailTarget;
+    $("detailOverlay").classList.remove("open");
+    $("addModalTitle").textContent = "本を直す";
+    $("fTitle").value = editTarget.title;
+    $("fType").value = editTarget.type;
+    $("fSize").value = editTarget.size;
+    $("fSizeOut").textContent = editTarget.size + " GB";
+    selColor = editTarget.color; selDeco = editTarget.deco;
+    tmpLinks = (editTarget.links || []).map(l => ({sub:l.sub, url:l.url}));
+    if(tmpLinks.length === 0) tmpLinks = [{sub:"", url:""}];
+    renderLinks(); syncPickers();
+    $("addOverlay").classList.add("open");
+  });
   $("dDelete").addEventListener("click", async ()=>{
     books = books.filter(b=>b!==detailTarget);
     await save();
